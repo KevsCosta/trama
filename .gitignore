@@ -1,2 +1,7 @@
 node_modules/
 .DS_Store
+
+# impeccable: capturas e estado de build sao efemeros
+.impeccable/review/
+.impeccable/build/
+.impeccable/mocks/
