@@ -1,15 +1,20 @@
-// Interface. Regra de ouro: log é entrada hostil (traz <script>, aspas, payloads).
-// Nada daqui usa innerHTML com dado de log: todo texto entra via textContent.
+// Interface da Trama. Regra de ouro: log é entrada hostil (traz <script>, aspas,
+// payloads). Nada aqui usa innerHTML com dado de log: todo texto entra via
+// textContent, através de h() e document.createTextNode.
+//
+// Mundo visual: dossiê de caso. A tela é o relatório que o analista teria que
+// escrever — a conclusão primeiro, a prova numerada embaixo, e toda cifra
+// citável resolve no anexo que a sustenta.
 import { analyze } from './engine.js';
 import { RULES, SEVERITIES, SEVERITY_LABEL } from './rules.js';
 import { TACTICS, TECHNIQUES, techniqueUrl } from './mitre.js';
 import { criarCampo } from './campo.js';
-import { abrirLogin, logado, piscar, sair } from './login.js';
+import { abrirEntrada, logado, piscar, sair } from './login.js';
 
 const $ = (sel) => document.querySelector(sel);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** Cria elemento. Strings e números viram nós de texto (seguro). */
+/** Cria elemento. Strings e números viram nós de texto (seguro para log). */
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -33,365 +38,748 @@ function s(tag, attrs = {}, text) {
   return el;
 }
 
-const fmtN = (n) => n.toLocaleString('pt-BR');
-const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const fmtShort = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-const fmtDate = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-const tacticName = (id) => TACTICS.find((t) => t.id === id)?.pt ?? id;
-const sevNome = (sev) => SEVERITY_LABEL[sev].charAt(0) + SEVERITY_LABEL[sev].slice(1).toLowerCase();
-const sevTag = (sev) => h('span', { class: `tag sev-${sev}` }, sevNome(sev));
+const ico = (d) => {
+  const svg = s('svg', { class: 'ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  for (const p of [].concat(d)) svg.append(s('path', { d: p }));
+  return svg;
+};
 
-const state = { result: null, filter: 'all', query: '', files: [] };
+const fmtN = (n) => n.toLocaleString('pt-BR');
+const fmtHora = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const fmtHM = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const fmtData = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const tatica = (id) => TACTICS.find((t) => t.id === id)?.pt ?? id;
+const sevNome = (sev) => SEVERITY_LABEL[sev].charAt(0) + SEVERITY_LABEL[sev].slice(1).toLowerCase();
+const sevCodigo = (sev) => SEVERITY_LABEL[sev].charAt(0);
+const plural = (n, um, varios) => (n === 1 ? um : varios);
+
+/** Célula de classificação: código impresso numa célula regrada, nunca borda colorida. */
+const classif = (sev) => h('span', { class: `classif sev-${sev}`, title: sevNome(sev), 'aria-label': sevNome(sev) }, sevCodigo(sev));
+
+// ------------------------------------------------------------------ estado
+const state = {
+  result: null,
+  secao: 'sintese',
+  anexo: null,      // { tipo, chave }
+  filtro: 'all',
+  busca: '',
+  fontes: [],       // [{ nome, de, ate }] em linhas físicas do material carregado
+};
 let campo = null;
 
-// ------------------------------------------------------------------ status
-function setStatus(rotulo, texto, mode = '') {
-  const el = $('#status');
-  el.className = `pill status ${mode}`;
-  el.replaceChildren(h('span', { class: 'ping' }), h('b', {}, rotulo), h('span', { class: 'txt' }, texto));
-  document.body.classList.toggle('ocupado', mode === 'ocupado');
-  campo?.intensidade(mode === 'ocupado');
+const SECOES = [
+  { id: 'sintese', n: 1, titulo: 'Síntese', dica: 'conclusão primeiro, prova depois' },
+  { id: 'incidentes', n: 2, titulo: 'Incidentes', dica: 'alertas do mesmo IP em 2+ táticas, ou críticos' },
+  { id: 'alertas', n: 3, titulo: 'Alertas', dica: 'clique na referência para abrir o anexo' },
+  { id: 'origens', n: 4, titulo: 'Origens', dica: 'risco de 0 a 100' },
+  { id: 'matriz', n: 5, titulo: 'Matriz ATT&CK', dica: 'técnicas cobertas pelas regras' },
+  { id: 'regras', n: 6, titulo: 'Regras', dica: 'os limiares que produziram os alertas' },
+];
+
+/** Referência permanente de um alerta: A-01, A-02… na ordem do relatório. */
+const refAlerta = (i) => `A-${String(i + 1).padStart(2, '0')}`;
+const indiceAlerta = (r, a) => r.alerts.indexOf(a);
+
+/** Linha citável: mapeia a linha física do material de volta para arquivo:linha. */
+function citarLinha(ev) {
+  const n = ev.lineNo;
+  if (!n) return null;
+  const f = state.fontes.find((x) => n >= x.de && n <= x.ate);
+  return f ? { arquivo: f.nome, linha: n - f.de + 1 } : { arquivo: 'material', linha: n };
 }
 
-// ------------------------------------------------------------------ entrada
-async function readFiles(fileList) {
+// ------------------------------------------------------------------ estado da barra
+function setEstado(rotulo, texto, modo = '') {
+  const el = $('#estado');
+  el.className = `estado ${modo}`;
+  el.replaceChildren(h('span', { class: 'marca-estado' }), h('b', {}, rotulo), h('span', { class: 'txt' }, texto));
+  document.body.classList.toggle('ocupado', modo === 'ocupado');
+  campo?.intensidade(modo === 'ocupado');
+}
+
+// ------------------------------------------------------------------ entrada de material
+function registrarFontes(textos, nomes) {
+  let cursor = 1;
+  state.fontes = textos.map((t, i) => {
+    const linhas = t.split(/\r?\n/).length;
+    const de = cursor;
+    cursor += linhas;
+    return { nome: nomes[i], de, ate: de + linhas - 1, linhas };
+  });
+}
+
+async function lerArquivos(fileList) {
   const files = [...fileList];
   if (!files.length) return;
-  setStatus('lendo', `${files.length} arquivo(s)`, 'ocupado');
-  const texts = await Promise.all(files.map((f) => f.text()));
-  run(texts.join('\n'), files.map((f) => f.name));
+  setEstado('lendo', `${files.length} ${plural(files.length, 'arquivo', 'arquivos')}`, 'ocupado');
+  const textos = await Promise.all(files.map((f) => f.text()));
+  rodar(textos, files.map((f) => f.name));
 }
 
-async function loadSample() {
-  setStatus('baixando', 'amostra de logs', 'ocupado');
+async function carregarAmostra() {
+  setEstado('lendo', 'amostra de registro', 'ocupado');
   try {
-    const texts = await Promise.all(['samples/auth.log', 'samples/access.log'].map(async (p) => {
+    const caminhos = ['samples/auth.log', 'samples/access.log'];
+    const textos = await Promise.all(caminhos.map(async (p) => {
       const r = await fetch(p);
       if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`);
       return r.text();
     }));
-    run(texts.join('\n'), ['auth.log (amostra)', 'access.log (amostra)']);
+    rodar(textos, ['auth.log (amostra)', 'access.log (amostra)']);
   } catch (err) {
-    setStatus('erro', 'não consegui baixar a amostra; abra pelo servidor (npm run dev)', 'erro');
+    setEstado('erro', 'não consegui ler a amostra; abra pelo servidor (npm run dev)', 'erro');
     console.error(err);
   }
 }
 
-function run(text, names) {
-  setStatus('analisando', 'aplicando as regras', 'ocupado');
-  // setTimeout (e não rAF) para pintar o status antes e funcionar também em aba de fundo
+function rodar(textos, nomes) {
+  setEstado('analisando', 'aplicando as 14 regras', 'ocupado');
+  // setTimeout (e não rAF) para pintar o estado antes, e funcionar em aba de fundo
   setTimeout(() => {
-    const result = analyze(text);
-    state.result = result;
-    state.files = names;
-    state.filter = 'all';
-    state.query = '';
-    if (!result.events.length) {
-      setStatus('erro', `nenhuma linha reconhecida em ${fmtN(result.lines)}; formatos: auth.log e access.log (combined)`, 'erro');
+    const texto = textos.join('\n');
+    const r = analyze(texto);
+    registrarFontes(textos, nomes);
+    state.result = r;
+    state.filtro = 'all';
+    state.busca = '';
+    state.anexo = null;
+    state.secao = 'sintese';
+    state.analisadoEm = Date.now();
+
+    if (!r.events.length) {
+      setEstado('erro', `nenhuma linha reconhecida em ${fmtN(r.lines)}; formatos: auth.log e access.log (combined)`, 'erro');
       return;
     }
-    setStatus('ao vivo', `${fmtN(result.stats.events)} eventos · ${result.alerts.length} alertas · ${result.stats.ms < 1 ? "<1" : result.stats.ms.toFixed(0)} ms`);
-    campo?.onda();
-    piscar(document.querySelector('.brand .marca'));
-    render();
+    const ms = r.stats.ms < 1 ? '<1' : r.stats.ms.toFixed(0);
+    setEstado('caso aberto', `${fmtN(r.stats.events)} eventos · ${r.alerts.length} alertas · ${ms} ms`, 'vivo');
+    $('#topo-ref').textContent = `${nomes.length} ${plural(nomes.length, 'arquivo', 'arquivos')} · ${fmtN(r.lines)} linhas · ${fmtData(r.stats.first)}`;
+    $('#bt-export').disabled = false;
+    $('#bt-limpar').disabled = false;
+    campo?.material(texto);
+    piscar(document.querySelector('.brand-mark'));
+    pintarIndice();
+    pintarCustodia();
+    irPara('sintese');
   }, 30);
 }
 
-// ------------------------------------------------------------------ peças
-/** Caixa de seção: ponto aceso, título e uma dica à direita. */
-function caixa(id, titulo, dica, conteudo, { classe = '', perigo = false } = {}) {
-  return h('section', { class: `caixa ${classe}`, 'aria-labelledby': id },
-    h('div', { class: 'caixa-topo' },
-      h('h2', { class: 'caixa-titulo', id }, h('span', { class: `led${perigo ? ' perigo' : ''}` }), titulo),
-      dica && h('span', { class: 'dica' }, dica)),
-    conteudo);
-}
-
-/** Número que sobe contando até o valor (ease-out), sem depender de rAF. */
-function contar(el, valor, atraso = 0) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches || valor < 2) { el.textContent = fmtN(valor); return; }
-  const dur = 750;
-  el.textContent = '0';
-  setTimeout(() => {
-    const t0 = performance.now();
-    const passo = () => {
-      const p = Math.min(1, (performance.now() - t0) / dur);
-      el.textContent = fmtN(Math.round(valor * (1 - (1 - p) ** 3)));
-      if (p < 1) setTimeout(passo, 16);
-    };
-    passo();
-  }, atraso);
-}
-
-// ------------------------------------------------------------------ resultados
-function render() {
+// ------------------------------------------------------------------ sumário
+function pintarIndice() {
   const r = state.result;
-  $('#empty').hidden = true;
-  const out = $('#results');
-  out.hidden = false;
-  out.replaceChildren(
-    kpis(r),
-    timelinePanel(r),
-    h('div', { class: 'grid-main' },
-      h('div', { class: 'stack' }, incidentsPanel(r), alertsPanel(r)),
-      h('div', { class: 'stack' }, originsPanel(r), matrixPanel(r)),
-    ),
-  );
-  $('#btn-export').disabled = false;
-  $('#btn-reset').disabled = false;
-  window.scrollTo({ top: 0 });
-}
-
-function kpis(r) {
-  const st = r.stats;
-  const total = r.alerts.length || 1;
-  const crit = st.bySeverity.critical;
-  const kpi = (label, valor, sub, { extra, perigo, texto } = {}, i = 0) => {
-    const v = h('p', { class: `kpi-value${perigo ? ' perigo' : ''}` }, texto ?? '0');
-    if (texto == null) contar(v, valor, 120 + i * 70);
-    return h('div', { class: 'kpi' }, h('p', { class: 'kpi-label' }, label), v, sub && h('p', { class: 'kpi-sub' }, sub), extra);
+  const lista = $('#indice');
+  if (!r) { lista.replaceChildren(); return; }
+  const contagens = {
+    sintese: '',
+    incidentes: r.incidents.length,
+    alertas: r.alerts.length,
+    origens: r.topIps.length,
+    matriz: `${Object.keys(r.techniques).length}/${Object.keys(TECHNIQUES).length}`,
+    regras: RULES.length,
   };
-  const bar = h('div', { class: 'sevbar', role: 'img', 'aria-label': SEVERITIES.map((sv) => `${st.bySeverity[sv]} ${sevNome(sv)}`).join(', ') },
-    SEVERITIES.filter((sv) => st.bySeverity[sv]).map((sv, i) => h('span', { class: `sev-${sv}`, style: `flex:${st.bySeverity[sv] / total};background:var(--sev);--i:${i}`, title: `${st.bySeverity[sv]} ${sevNome(sv)}` })));
-  const mesmoDia = fmtDate(st.first) === fmtDate(st.last);
-  return h('section', { class: 'caixa kpis', 'aria-label': 'Resumo' },
-    kpi('Eventos', st.events, `${fmtN(st.auth)} auth · ${fmtN(st.web)} web`, {}, 0),
-    kpi('Alertas', r.alerts.length, crit ? `${crit} crítico${crit > 1 ? 's' : ''}` : 'nenhum crítico', { extra: bar }, 1),
-    kpi('Incidentes', r.incidents.length, r.incidents.length ? 'cadeias correlacionadas' : 'nenhuma cadeia', { perigo: r.incidents.some((i) => i.severity === 'critical') }, 2),
-    kpi('Origens', st.ips, `${r.topIps.length} com alerta`, {}, 3),
-    kpi('Período', 0, mesmoDia ? fmtDate(st.first) : `${fmtDate(st.first)} → ${fmtDate(st.last)}`, { texto: `${fmtShort(st.first)}–${fmtShort(st.last)}` }, 4),
-  );
+  const critico = r.incidents.some((i) => i.severity === 'critical');
+  lista.replaceChildren(...SECOES.map((sec) => h('li', {},
+    h('button', {
+      type: 'button',
+      class: sec.id === 'incidentes' && critico ? 'ix-perigo' : '',
+      'aria-current': state.secao === sec.id ? 'page' : null,
+      onclick: () => irPara(sec.id),
+    },
+      h('span', { class: 'ix-n' }, `§${sec.n}`),
+      h('span', {}, sec.titulo),
+      h('span', { class: 'ix-c' }, String(contagens[sec.id] ?? ''))))));
 }
 
-function timelinePanel(r) {
+function pintarCustodia() {
+  const r = state.result;
+  const dl = $('#custodia-dl');
+  const linhas = [
+    ['Arquivos', state.fontes.map((f) => f.nome).join(', ')],
+    ['Linhas', `${fmtN(r.lines)} lidas · ${fmtN(r.unparsed)} não reconhecidas`],
+    ['Eventos', `${fmtN(r.stats.auth)} auth · ${fmtN(r.stats.web)} web`],
+    ['Análise', `${fmtData(state.analisadoEm)} ${fmtHora(state.analisadoEm)}`],
+    ['Motor', `${RULES.length} regras · local, sem rede`],
+  ];
+  dl.replaceChildren(...linhas.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  $('#custodia').hidden = false;
+}
+
+// ------------------------------------------------------------------ navegação
+function irPara(secaoId, { anexo } = {}) {
+  state.secao = secaoId;
+  const sec = SECOES.find((x) => x.id === secaoId);
+  $('#folha-n').textContent = `§${sec.n}`;
+  $('#folha-tit').textContent = sec.titulo;
+  $('#folha-dica').textContent = sec.dica;
+  $('#corpo').replaceChildren(SECAO[secaoId](state.result));
+  pintarIndice();
+  if (anexo) abrirAnexo(anexo.tipo, anexo.chave);
+  $('#folha').scrollTop = 0;
+  // o momento autoral: a seção assenta como carimbo, em dois quadros
+  document.body.classList.remove('assentando');
+  void document.body.offsetWidth;
+  document.body.classList.add('assentando');
+}
+
+// ------------------------------------------------------------------ citação
+/** Toda cifra citável do relatório resolve no anexo que a sustenta. */
+function cit(rotulo, tipo, chave, { rotuloAcessivel } = {}) {
+  const ativo = state.anexo && state.anexo.tipo === tipo && state.anexo.chave === chave;
+  return h('button', {
+    type: 'button', class: 'cit',
+    'aria-current': ativo ? 'true' : null,
+    'aria-label': rotuloAcessivel ?? `Abrir o anexo ${rotulo}`,
+    onclick: () => abrirAnexo(tipo, chave),
+  }, rotulo);
+}
+
+const citAlerta = (r, a) => cit(refAlerta(indiceAlerta(r, a)), 'alerta', a.id, { rotuloAcessivel: `Abrir o anexo do alerta ${a.rule.title}` });
+const citIncidente = (inc) => cit(inc.id, 'incidente', inc.id, { rotuloAcessivel: `Abrir o anexo do incidente ${inc.id}` });
+const citOrigem = (ip) => cit(ip, 'origem', ip, { rotuloAcessivel: `Abrir o anexo da origem ${ip}` });
+
+// ============================================================ §1 SÍNTESE
+/**
+ * A conclusão, escrita em prosa a partir dos dados reais. Nenhuma frase aqui
+ * afirma nada que o motor não tenha produzido: cada número vem do resultado.
+ */
+function sintese(r) {
+  const st = r.stats;
+  const p = [];
+  const mesmoDia = fmtData(st.first) === fmtData(st.last);
+
+  // escopo do material
+  p.push(h('p', { class: 'sintese' },
+    'O material entregue soma ', h('strong', {}, fmtN(st.events)), ' eventos reconhecidos em ',
+    `${state.fontes.length} ${plural(state.fontes.length, 'arquivo', 'arquivos')}`,
+    ', entre ', fmtHM(st.first), ' e ', fmtHM(st.last),
+    mesmoDia ? ` de ${fmtData(st.first)}` : ` (${fmtData(st.first)} a ${fmtData(st.last)})`,
+    '. A aplicação das ', String(RULES.length), ' regras produziu ',
+    h('strong', {}, `${r.alerts.length} ${plural(r.alerts.length, 'alerta', 'alertas')}`),
+    st.bySeverity.critical
+      ? [', ', h('strong', { class: 'classif-txt sev-critical' }, `${st.bySeverity.critical} ${plural(st.bySeverity.critical, 'crítico', 'críticos')}`)]
+      : ', nenhum deles crítico',
+    `, em ${r.topIps.length} das ${fmtN(st.ips)} origens observadas.`));
+
+  // a conclusão
+  if (r.incidents.length) {
+    const lead = r.incidents[0];
+    const nt = lead.tactics.length;
+    const virada = lead.steps.find((a) => a.severity === 'critical') ?? lead.steps.at(-1);
+    p.push(h('p', { class: 'sintese' },
+      h('strong', {}, `${r.incidents.length} ${plural(r.incidents.length, 'cadeia foi correlacionada', 'cadeias foram correlacionadas')}`),
+      '. A mais extensa, ', citIncidente(lead), ', parte de ', citOrigem(lead.ip),
+      ` e atravessa ${nt} ${plural(nt, 'tática', 'táticas')} do ATT&CK, de `,
+      tatica(lead.tactics[0]).toLowerCase(), ' a ', tatica(lead.tactics.at(-1)).toLowerCase(),
+      `, entre ${fmtHM(lead.first)} e ${fmtHM(lead.last)}. `,
+      virada ? ['O ponto de virada é ', citAlerta(r, virada), ', às ', fmtHM(virada.first), ': ',
+        h('em', {}, virada.rule.title.toLowerCase()), '. ', virada.details] : null));
+  } else {
+    p.push(h('p', { class: 'sintese sintese-vazia' },
+      'Nenhuma cadeia foi correlacionada: nenhum endereço cobriu duas táticas nem gerou alerta crítico. ',
+      r.alerts.length ? 'Os alertas isolados estão em §3.' : 'Nenhuma regra disparou neste material.'));
+  }
+
+  // o mecanismo: atribuição por último login
+  const atribuidos = r.alerts.filter((a) => a.attributedVia);
+  if (atribuidos.length) {
+    p.push(h('p', { class: 'sintese' },
+      `${atribuidos.length} ${plural(atribuidos.length, 'alerta não trazia', 'alertas não traziam')} endereço de origem `,
+      '— é o caso de ', h('em', {}, 'sudo'), ' e ', h('em', {}, 'useradd'), ', que registram o usuário e não o IP. ',
+      plural(atribuidos.length, 'Ele foi ligado', 'Eles foram ligados'),
+      ' à origem pelo último login bem-sucedido daquele usuário. É essa costura que junta eventos de ',
+      h('em', {}, 'auth.log'), ' e ', h('em', {}, 'access.log'), ' num mesmo incidente.'));
+  }
+
+  // limite honesto
+  p.push(h('p', { class: 'sintese' },
+    'A Trama analisa o arquivo entregue e nada além dele: não coleta em tempo real, não enriquece endereço e não vê o que ficou abaixo dos limiares das regras, listados em §6.'));
+
+  return h('div', {}, ...p);
+}
+
+function dadosDoCaso(r) {
+  const st = r.stats;
+  const mesmoDia = fmtData(st.first) === fmtData(st.last);
+  const linha = (rot, conteudo, apoio) => h('tr', {},
+    h('th', { scope: 'row' }, rot),
+    h('td', {}, conteudo, apoio && h('span', { class: 'ap' }, `  ${apoio}`)));
+  return h('table', { class: 'dados' }, h('tbody', {},
+    linha('Eventos', h('b', {}, fmtN(st.events)), `${fmtN(st.auth)} auth · ${fmtN(st.web)} web`),
+    linha('Alertas', h('b', {}, fmtN(r.alerts.length)),
+      SEVERITIES.filter((sv) => st.bySeverity[sv]).map((sv) => `${st.bySeverity[sv]} ${sevNome(sv).toLowerCase()}`).join(' · ') || 'nenhum'),
+    linha('Incidentes', h('b', {}, fmtN(r.incidents.length)), r.incidents.length ? 'cadeias correlacionadas' : 'nenhuma cadeia'),
+    linha('Origens', h('b', {}, fmtN(st.ips)), `${r.topIps.length} com alerta`),
+    linha('Período', h('b', {}, `${fmtHM(st.first)}–${fmtHM(st.last)}`), mesmoDia ? fmtData(st.first) : `${fmtData(st.first)} a ${fmtData(st.last)}`),
+    linha('Técnicas', h('b', {}, `${Object.keys(r.techniques).length}/${Object.keys(TECHNIQUES).length}`), 'do recorte ATT&CK usado'),
+  ));
+}
+
+function figuraTempo(r) {
   const { buckets, bucketMs } = r.timeline;
-  const W = 1200, H = 140, top = 6, bottom = 1;
+  const W = 1200, H = 118, topo = 4, base = 1;
   const max = Math.max(...buckets.map((b) => b.events), 1);
   const bw = W / buckets.length;
-  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `Eventos ao longo do tempo, em blocos de ${bucketMs / 60000} minutos` });
-  svg.append(s('line', { x1: 0, y1: H - bottom, x2: W, y2: H - bottom, stroke: 'var(--linha-forte)' }));
+  const svg = s('svg', {
+    viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img',
+    'aria-label': `Distribuição dos eventos no tempo, em blocos de ${bucketMs / 60000} minutos. Pico de ${fmtN(max)} eventos.`,
+  });
+  svg.append(s('line', { x1: 0, y1: H - base, x2: W, y2: H - base, stroke: 'var(--fio-forte)', 'stroke-width': 1 }));
   buckets.forEach((b, i) => {
     if (!b.events) return;
-    const hgt = Math.max((b.events / max) * (H - top - bottom), 2);
+    const alt = Math.max((b.events / max) * (H - topo - base), 1.5);
     const g = s('g');
-    g.append(s('title', {}, `${fmtShort(b.ts)} · ${fmtN(b.events)} eventos${b.alerts ? ` · ${b.alerts} em alertas` : ''}`));
+    g.append(s('title', {}, `${fmtHM(b.ts)} · ${fmtN(b.events)} eventos${b.alerts ? ` · ${b.alerts} em alertas` : ''}`));
     g.append(s('rect', {
-      class: 'barra', x: i * bw + bw * 0.14, y: H - bottom - hgt, width: Math.max(bw * 0.72, 1), height: hgt, rx: Math.min(3, bw * 0.3),
-      fill: b.worst ? `var(--${b.worst})` : 'var(--linha-forte)', style: `animation-delay:${180 + i * 9}ms`,
+      class: 'barra', x: i * bw + bw * 0.1, y: H - base - alt, width: Math.max(bw * 0.8, 1), height: alt,
+      fill: b.worst ? `var(--${b.worst})` : 'var(--fio-forte)', style: `--i:${i}`,
     }));
     svg.append(g);
   });
-  const ticks = 6;
-  const axis = h('div', { class: 'axis-row', 'aria-hidden': 'true' },
-    Array.from({ length: ticks + 1 }, (_, i) => buckets[Math.round((i / ticks) * (buckets.length - 1))]).map((b) => h('span', {}, b ? fmtShort(b.ts) : '')));
+  const marcas = 6;
+  const eixo = h('div', { class: 'fig-eixo', 'aria-hidden': 'true' },
+    Array.from({ length: marcas + 1 }, (_, i) => buckets[Math.round((i / marcas) * (buckets.length - 1))])
+      .map((b) => h('span', {}, b ? fmtHM(b.ts) : '')));
   const presentes = SEVERITIES.filter((sv) => buckets.some((b) => b.worst === sv));
-  const legenda = h('div', { class: 'legenda', 'aria-hidden': 'true' },
-    h('span', {}, h('i'), 'sem alerta'), presentes.map((sv) => h('span', { class: `sev-${sv}` }, h('i'), sevNome(sv))));
-  return caixa('tl-title', 'Linha do tempo', `blocos de ${bucketMs / 60000} min · cor = pior alerta no bloco`, [svg, axis, h('div', { style: 'margin-top:14px' }, legenda)], { classe: 'timeline' });
+  const legenda = h('div', { class: 'fig-legenda', 'aria-hidden': 'true' },
+    h('span', {}, h('i'), 'sem alerta'),
+    presentes.map((sv) => h('span', { class: `sev-${sv}` }, h('i'), sevNome(sv))));
+  return h('div', { class: 'figura' }, svg, eixo, legenda,
+    h('p', { class: 'fig-nota' }, `Blocos de ${bucketMs / 60000} min. A cor do bloco é o pior alerta registrado dentro dele.`));
 }
 
-function incidentsPanel(r) {
-  const body = r.incidents.length
-    ? h('div', { class: 'incidents' }, r.incidents.map((inc) => h('article', { class: `incident sev-${inc.severity}` },
-      h('header', { class: 'incident-head' },
-        sevTag(inc.severity),
-        h('span', { class: 'incident-id' }, inc.id),
-        h('button', { class: 'ip-btn incident-ip', type: 'button', onclick: () => focusIp(inc.ip), title: 'Filtrar alertas deste IP' }, inc.ip),
-        h('time', { class: 'incident-time' }, `${fmtTime(inc.first)} → ${fmtTime(inc.last)}`)),
-      h('div', { class: 'chain', role: 'img', 'aria-label': `Táticas: ${inc.tactics.map(tacticName).join(', ')}` },
-        TACTICS.map((t, i) => h('span', { class: inc.tactics.includes(t.id) ? 'hit' : '', style: `--i:${i}` }))),
-      h('div', { class: 'chain-nomes', 'aria-hidden': 'true' },
-        TACTICS.map((t) => h('span', { class: inc.tactics.includes(t.id) ? 'hit' : '' }, t.pt))),
-      h('ol', { class: 'steps' }, inc.steps.map((a) => h('li', {},
-        h('time', {}, fmtShort(a.first)),
-        h('span', { class: `s-title sev-${a.severity}` }, a.rule.title),
-        h('span', { class: 's-detail' }, a.attributedVia ? `${a.details} (via ${a.attributedVia})` : a.details)))),
-    )))
-    : h('p', { class: 'none' }, 'Nenhuma cadeia de ataque. Os alertas isolados estão abaixo.');
-  return caixa('inc-title', 'Incidentes', 'alertas do mesmo IP em 2+ táticas, ou críticos', body, { perigo: r.incidents.length > 0 });
+// ========================================================= §2 INCIDENTES
+function incidentes(r) {
+  if (!r.incidents.length) {
+    return h('div', { class: 'bloco' },
+      h('p', { class: 'nenhum' }, 'Nenhuma cadeia de ataque foi correlacionada. Os alertas isolados estão em §3.'));
+  }
+  return h('div', { class: 'bloco' }, r.incidents.map((inc) => h('article', { class: `inc sev-${inc.severity}` },
+    h('header', { class: 'inc-topo' },
+      h('span', { class: 'inc-id' }, inc.id),
+      classif(inc.severity),
+      h('span', { class: 'classif-txt' }, sevNome(inc.severity)),
+      h('button', { class: 'inc-ip', type: 'button', onclick: () => abrirAnexo('origem', inc.ip), title: 'Abrir o anexo desta origem' }, inc.ip),
+      h('time', { class: 'inc-h' }, `${fmtHora(inc.first)} → ${fmtHora(inc.last)}`)),
+    h('div', { class: 'cadeia', role: 'img', 'aria-label': `Táticas cobertas: ${inc.tactics.map(tatica).join(', ')}` },
+      TACTICS.map((t, i) => h('span', { class: inc.tactics.includes(t.id) ? 'hit' : '', style: `--i:${i}` }))),
+    h('div', { class: 'cadeia-nomes', 'aria-hidden': 'true' },
+      TACTICS.map((t) => h('span', { class: inc.tactics.includes(t.id) ? 'hit' : '' }, t.pt))),
+    h('ol', { class: 'passos' }, inc.steps.map((a) => h('li', {},
+      h('time', {}, fmtHM(a.first)),
+      citAlerta(r, a),
+      h('span', { class: `p-tit sev-${a.severity}` }, a.rule.title),
+      h('span', { class: 'p-det' }, a.attributedVia ? `${a.details} (via ${a.attributedVia})` : a.details)))))));
 }
 
-function alertsPanel(r) {
-  const list = h('div', { class: 'alerts', id: 'alert-list' });
-  const counts = Object.fromEntries(SEVERITIES.map((sv) => [sv, r.alerts.filter((a) => a.severity === sv).length]));
-  const chips = [['all', 'Todos', r.alerts.length], ...SEVERITIES.filter((sv) => counts[sv]).map((sv) => [sv, sevNome(sv), counts[sv]])];
-  const filters = h('div', { class: 'filters', role: 'group', 'aria-label': 'Filtrar por severidade' },
-    chips.map(([key, label, n]) => h('button', { class: `chip${key === 'all' ? '' : ` sev-${key}`}`, type: 'button', 'aria-pressed': String(state.filter === key), 'data-f': key, onclick: () => { state.filter = key; syncAlerts(true); } },
-      key !== 'all' && h('i'), label, h('b', {}, n))),
-    h('input', { class: 'search', id: 'search', type: 'search', placeholder: 'IP, usuário, regra…', 'aria-label': 'Buscar nos alertas', value: state.query, oninput: (e) => { state.query = e.target.value; syncAlerts(); } }));
-  queueMicrotask(syncAlerts);
-  return caixa('al-title', 'Alertas', 'clique para ver a evidência', [filters, list]);
-}
-
-function alertItem(a) {
-  const meta = [a.subject, a.ip && a.ip !== a.subject ? `→ ${a.ip}` : null, `${fmtTime(a.first)}${a.last !== a.first ? `–${fmtTime(a.last)}` : ''}`].filter(Boolean).join('  ·  ');
-  const evidence = a.evidence.map((e) => e.raw).join('\n');
-  return h('details', { class: 'alert' },
-    h('summary', {},
-      sevTag(a.severity),
-      h('span', { class: 'a-title' }, a.rule.title),
-      h('span', { class: 'a-count' }, `×${fmtN(a.count)}`),
-      h('span', { class: 'a-meta' }, meta)),
-    h('div', { class: 'alert-body' },
-      h('p', {}, a.details),
-      a.attributedVia && h('p', { class: 'more' }, `Atribuído: ${a.attributedVia}`),
-      h('div', { class: 'mitre-links' }, a.rule.mitre.map((t) => h('a', { href: techniqueUrl(t), target: '_blank', rel: 'noopener', title: TECHNIQUES[t].name }, `${t} · ${TECHNIQUES[t].name}`))),
-      h('pre', { class: 'evidence', tabindex: '0', 'aria-label': 'Linhas de log que geraram o alerta' }, evidence),
-      a.events.length > a.evidence.length && h('p', { class: 'more' }, `+ ${fmtN(a.events.length - a.evidence.length)} linhas no export`)));
-}
-
-function syncAlerts(animar = false) {
-  const r = state.result;
-  const list = $('#alert-list');
-  if (!r || !list) return;
-  const q = state.query.trim().toLowerCase();
-  const shown = r.alerts.filter((a) => (state.filter === 'all' || a.severity === state.filter)
+// ============================================================ §3 ALERTAS
+function alertasVisiveis(r) {
+  const q = state.busca.trim().toLowerCase();
+  return r.alerts.filter((a) => (state.filtro === 'all' || a.severity === state.filtro)
     && (!q || [a.subject, a.ip, a.user, a.rule.title, a.rule.id, ...a.rule.mitre].some((v) => v?.toLowerCase().includes(q))));
-  list.classList.remove('troca');
-  if (animar === true) { void list.offsetWidth; list.classList.add('troca'); }
-  list.replaceChildren(...(shown.length ? shown.map(alertItem) : [h('p', { class: 'none' }, 'Nenhum alerta com esse filtro.')]));
-  document.querySelectorAll('.chip[data-f]').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.f === state.filter)));
-  const search = $('#search');
-  if (search && search.value !== state.query) search.value = state.query;
 }
 
-function focusIp(ip) {
-  state.filter = 'all';
-  state.query = ip;
-  syncAlerts(true);
-  $('#al-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+function alertas(r) {
+  const contagens = Object.fromEntries(SEVERITIES.map((sv) => [sv, r.alerts.filter((a) => a.severity === sv).length]));
+  const chips = [['all', 'Todos', r.alerts.length], ...SEVERITIES.filter((sv) => contagens[sv]).map((sv) => [sv, sevNome(sv), contagens[sv]])];
+  const filtros = h('div', { class: 'filtros', role: 'group', 'aria-label': 'Filtrar por classificação' },
+    chips.map(([chave, rot, n]) => h('button', {
+      type: 'button', class: `fchip${chave === 'all' ? '' : ` sev-${chave}`}`,
+      'aria-pressed': String(state.filtro === chave), 'data-f': chave,
+      onclick: () => { state.filtro = chave; sincronizar(); },
+    }, chave !== 'all' && h('i'), rot, h('b', {}, String(n)))),
+    h('input', {
+      class: 'busca', id: 'busca', type: 'search', placeholder: 'IP, usuário, regra, técnica…',
+      'aria-label': 'Buscar nos alertas', value: state.busca,
+      oninput: (e) => { state.busca = e.target.value; sincronizar(); },
+    }),
+    h('p', { class: 'contagem', id: 'contagem' }));
+  const tabela = h('table', { class: 'reg' },
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Ref.'), h('th', { class: 'c-cl' }, 'Cl.'), h('th', {}, 'Hora'),
+      h('th', {}, 'Regra e origem'), h('th', { class: 'c-num' }, 'Ocorr.'))),
+    h('tbody', { id: 'corpo-alertas' }));
+  queueMicrotask(sincronizar);
+  return h('div', { class: 'bloco' }, filtros, tabela);
 }
 
-function originsPanel(r) {
-  const rows = r.topIps.slice(0, 12).map((o, i) => {
+function linhaAlerta(r, a) {
+  const ref = refAlerta(indiceAlerta(r, a));
+  const aberto = state.anexo?.tipo === 'alerta' && state.anexo.chave === a.id;
+  const origem = [a.subject, a.ip && a.ip !== a.subject ? `→ ${a.ip}` : null].filter(Boolean).join('  ');
+  return h('tr', {
+    'aria-selected': String(aberto),
+    onclick: (e) => { if (!(e.target instanceof HTMLButtonElement)) abrirAnexo('alerta', a.id); },
+  },
+    h('td', { class: 'c-n' }, h('div', { class: 'cel' },
+      h('button', {
+        type: 'button', class: 'cit', 'aria-current': aberto ? 'true' : null,
+        'aria-label': `Abrir o anexo ${ref}: ${a.rule.title}`,
+        onclick: () => abrirAnexo('alerta', a.id),
+      }, ref))),
+    h('td', { class: 'c-cl' }, h('div', { class: 'cel' }, classif(a.severity))),
+    h('td', { class: 'c-h' }, h('div', { class: 'cel' }, fmtHora(a.first))),
+    h('td', {}, h('div', { class: 'cel' },
+      h('div', { class: 'c-tit' }, a.rule.title),
+      h('div', { class: 'c-sub' }, origem))),
+    h('td', { class: 'c-num' }, h('div', { class: 'cel' }, `×${fmtN(a.count)}`)));
+}
+
+/** Nada desaparece, cancela: o que o filtro esconde continua contado na tela. */
+function sincronizar() {
+  const r = state.result;
+  const corpo = document.querySelector('#corpo-alertas');
+  if (!r || !corpo) return;
+  const vistos = alertasVisiveis(r);
+  corpo.replaceChildren(...(vistos.length
+    ? vistos.map((a) => linhaAlerta(r, a))
+    : [h('tr', {}, h('td', { colspan: '5' }, h('p', { class: 'nenhum' }, 'Nenhum alerta corresponde a este filtro.')))]));
+  const ocultos = r.alerts.length - vistos.length;
+  const cont = document.querySelector('#contagem');
+  if (cont) {
+    cont.replaceChildren(
+      `${fmtN(r.alerts.length)} ${plural(r.alerts.length, 'alerta', 'alertas')} no caso`,
+      ocultos ? [' · ', h('s', {}, `${fmtN(ocultos)} ${plural(ocultos, 'oculto', 'ocultos')} pelo filtro`)] : null);
+  }
+  document.querySelectorAll('.fchip[data-f]').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.f === state.filtro)));
+  const busca = document.querySelector('#busca');
+  if (busca && busca.value !== state.busca) busca.value = state.busca;
+}
+
+// ============================================================ §4 ORIGENS
+function origens(r) {
+  if (!r.topIps.length) return h('div', { class: 'bloco' }, h('p', { class: 'nenhum' }, 'Nenhuma origem com alerta.'));
+  const linhas = r.topIps.slice(0, 40).map((o) => {
     const sev = o.score >= 60 ? 'critical' : o.score >= 30 ? 'high' : o.score >= 10 ? 'medium' : 'low';
-    return h('tr', {},
-      h('td', {}, h('button', { class: 'ip-btn', type: 'button', onclick: () => focusIp(o.ip), title: 'Filtrar alertas deste IP' }, o.ip)),
-      h('td', { class: 'num' }, fmtN(o.events)),
-      h('td', { class: 'num' }, o.alerts),
-      h('td', { class: 'num' }, h('span', { class: `score sev-${sev}` }, h('i', {}, h('b', { style: `width:${o.score}%;--i:${i}` })), o.score)));
+    const aberto = state.anexo?.tipo === 'origem' && state.anexo.chave === o.ip;
+    return h('tr', {
+      'aria-selected': String(aberto),
+      onclick: (e) => { if (!(e.target instanceof HTMLButtonElement)) abrirAnexo('origem', o.ip); },
+    },
+      h('td', { class: 'c-n' }, h('div', { class: 'cel' },
+        h('button', {
+          type: 'button', class: 'cit', 'aria-current': aberto ? 'true' : null,
+          'aria-label': `Abrir o anexo da origem ${o.ip}`,
+          onclick: () => abrirAnexo('origem', o.ip),
+        }, o.ip))),
+      h('td', { class: 'c-num' }, h('div', { class: 'cel' }, fmtN(o.events))),
+      h('td', { class: 'c-num' }, h('div', { class: 'cel' }, String(o.alerts))),
+      h('td', { class: 'c-num' }, h('div', { class: 'cel' },
+        h('span', { class: `risco sev-${sev}` },
+          h('i', { role: 'img', 'aria-label': `risco ${o.score} de 100` }, h('b', { style: `width:${o.score}%` })),
+          String(o.score)))));
   });
-  return caixa('or-title', 'Origens', 'risco de 0 a 100',
-    rows.length
-      ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'IP'), h('th', { class: 'num' }, 'Eventos'), h('th', { class: 'num' }, 'Alertas'), h('th', { class: 'num' }, 'Risco'))), h('tbody', {}, rows))
-      : h('p', { class: 'none' }, 'Nenhuma origem com alerta.'));
+  return h('div', { class: 'bloco' }, h('table', { class: 'reg' },
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Endereço'), h('th', { class: 'c-num' }, 'Eventos'),
+      h('th', { class: 'c-num' }, 'Alertas'), h('th', { class: 'c-num' }, 'Risco'))),
+    h('tbody', {}, linhas)));
 }
 
-function matrixPanel(r) {
-  return caixa('mx-title', 'MITRE ATT&CK', `${Object.keys(r.techniques).length} de ${Object.keys(TECHNIQUES).length} técnicas`,
-    h('div', { class: 'matrix' }, TACTICS.map((t) => {
-      const techs = Object.entries(TECHNIQUES).filter(([, v]) => v.tactic === t.id);
-      const hit = techs.some(([id]) => r.techniques[id]);
-      return h('div', { class: 'tactic' },
-        h('h3', { class: hit ? 'hit' : '' }, `${t.id} · ${t.pt}`),
-        techs.map(([id, v]) => h('a', { class: `tech${r.techniques[id] ? ' hit' : ''}`, href: techniqueUrl(id), target: '_blank', rel: 'noopener', title: v.name },
-          h('span', {}, `${id} ${v.name.split(': ').at(-1)}`), h('span', {}, r.techniques[id] ? `×${r.techniques[id]}` : ''))));
-    })));
+// ============================================================= §5 MATRIZ
+function matriz(r) {
+  return h('div', { class: 'bloco' }, h('div', { class: 'matriz' }, TACTICS.map((t) => {
+    const tecs = Object.entries(TECHNIQUES).filter(([, v]) => v.tactic === t.id);
+    const alguma = tecs.some(([id]) => r.techniques[id]);
+    return h('section', { class: 'tatica' },
+      h('h3', { class: alguma ? 'hit' : '' }, h('span', { class: 'tn' }, t.id), '  ', t.pt),
+      tecs.map(([id, v]) => h('a', {
+        class: `tec${r.techniques[id] ? ' hit' : ''}`, href: techniqueUrl(id),
+        target: '_blank', rel: 'noopener', title: v.name,
+      },
+        h('span', { class: 'tid' }, id),
+        h('span', { class: 'tnome' }, v.name.split(': ').at(-1)),
+        h('span', { class: 'tct' }, r.techniques[id] ? `×${r.techniques[id]}` : '—'))));
+  })));
 }
 
-// ------------------------------------------------------------------ export / reset
-function exportJson() {
+// ============================================================= §6 REGRAS
+function regras() {
+  return h('div', { class: 'bloco' }, h('ol', { class: 'regras' }, RULES.map((rr, i) => h('li', {},
+    h('span', { class: 'r-n' }, `6.${i + 1}`),
+    h('strong', {}, rr.title),
+    h('span', { class: `classif-txt sev-${rr.severity}` }, sevNome(rr.severity)),
+    h('p', {}, rr.description),
+    h('span', { class: 'r-ids' }, rr.mitre.join('  ·  '))))));
+}
+
+const SECAO = {
+  sintese: (r) => h('div', {},
+    h('div', { class: 'bloco' }, h('h3', { class: 'bloco-tit' }, h('span', { class: 'bn' }, '1.1'), 'Conclusão'), sintese(r)),
+    h('div', { class: 'bloco' }, h('h3', { class: 'bloco-tit' }, h('span', { class: 'bn' }, '1.2'), 'Dados do caso'), dadosDoCaso(r)),
+    h('div', { class: 'bloco' }, h('h3', { class: 'bloco-tit' }, h('span', { class: 'bn' }, '1.3'), 'Figura 1 · Distribuição no tempo'), figuraTempo(r))),
+  incidentes,
+  alertas,
+  origens,
+  matriz,
+  regras,
+};
+
+// ============================================================== ANEXO
+function abrirAnexo(tipo, chave) {
+  const r = state.result;
+  if (!r) return;
+  state.anexo = { tipo, chave };
+  document.body.classList.remove('sem-anexo');
+  $('#anexo').hidden = false;
+  const montar = { alerta: anexoAlerta, incidente: anexoIncidente, origem: anexoOrigem }[tipo];
+  const dados = montar(r, chave);
+  if (!dados) return;
+  $('#anexo-n').textContent = dados.ref;
+  $('#anexo-rot').textContent = dados.rotulo;
+  $('#anexo-corpo').replaceChildren(dados.corpo);
+  $('#anexo-corpo').scrollTop = 0;
+  // marca a citação ativa onde ela aparecer
+  document.querySelectorAll('.cit[aria-current]').forEach((c) => c.removeAttribute('aria-current'));
+  sincronizarSelecao();
+}
+
+function sincronizarSelecao() {
+  const corpo = document.querySelector('#corpo-alertas');
+  if (corpo && state.result) sincronizar();
+  if (state.secao === 'origens') irParaMesmaSecao();
+}
+
+function irParaMesmaSecao() {
+  // repinta a seção corrente sem mexer no anexo nem reanimar
+  const r = state.result;
+  if (!r) return;
+  $('#corpo').replaceChildren(SECAO[state.secao](r));
+}
+
+function fecharAnexo() {
+  state.anexo = null;
+  $('#anexo').hidden = true;
+  document.body.classList.add('sem-anexo');
+  document.querySelectorAll('.cit[aria-current]').forEach((c) => c.removeAttribute('aria-current'));
+  sincronizarSelecao();
+}
+
+function secaoAnexo(rotulo, ...conteudo) {
+  return h('section', { class: 'anexo-sec' }, h('span', { class: 'rotulo' }, rotulo), ...conteudo);
+}
+
+function listaTecnicas(mitre) {
+  return h('div', { class: 'tecs' }, mitre.map((t) => h('a', {
+    href: techniqueUrl(t), target: '_blank', rel: 'noopener',
+  }, h('span', { class: 'tid' }, t), h('span', {}, TECHNIQUES[t]?.name ?? ''))));
+}
+
+/** A prova: linhas de log com arquivo e número de linha no gutter. */
+function provaDe(a) {
+  const linhas = a.evidence.map((ev) => {
+    const c = citarLinha(ev);
+    return h('div', { class: 'prova-linha' },
+      h('span', { class: 'prova-ref' }, c ? `${c.arquivo}:${c.linha}` : '—'),
+      h('span', { class: 'prova-txt' }, ev.raw));
+  });
+  const resto = a.events.length - a.evidence.length;
+  return h('div', { class: 'prova' }, linhas,
+    resto > 0 && h('p', { class: 'prova-mais' }, `+ ${fmtN(resto)} ${plural(resto, 'linha', 'linhas')} no export JSON.`));
+}
+
+function anexoAlerta(r, id) {
+  const a = r.alerts.find((x) => x.id === id);
+  if (!a) return null;
+  const ref = refAlerta(indiceAlerta(r, a));
+  const inc = r.incidents.find((i) => i.steps.includes(a));
+  const dl = [
+    ['Classificação', sevNome(a.severity)],
+    ['Origem', a.subject],
+    a.ip && a.ip !== a.subject ? ['Endereço', a.ip] : null,
+    a.user ? ['Usuário', a.user] : null,
+    ['Ocorrências', fmtN(a.count)],
+    ['Janela', a.first === a.last ? fmtHora(a.first) : `${fmtHora(a.first)} → ${fmtHora(a.last)}`],
+    ['Regra', a.rule.id],
+    a.attributedVia ? ['Atribuição', a.attributedVia] : null,
+  ].filter(Boolean);
+  return {
+    ref, rotulo: 'Anexo · alerta',
+    corpo: h('div', {},
+      h('div', {}, classif(a.severity), ' ', h('span', { class: 'classif-txt' }, sevNome(a.severity))),
+      h('h3', { class: 'anexo-tit' }, a.rule.title),
+      h('p', { class: 'anexo-sub' }, a.rule.description),
+      h('p', { class: 'anexo-txt' }, a.details),
+      inc ? h('p', { class: 'anexo-txt' }, 'Este alerta integra a cadeia ', citIncidente(inc), '.') : null,
+      secaoAnexo('Ficha', h('dl', { class: 'anexo-dl' }, dl.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))),
+      secaoAnexo('Técnicas ATT&CK', listaTecnicas(a.rule.mitre)),
+      secaoAnexo(`Prova · ${fmtN(a.evidence.length)} de ${fmtN(a.events.length)} ${plural(a.events.length, 'linha', 'linhas')}`, provaDe(a))),
+  };
+}
+
+function anexoIncidente(r, id) {
+  const inc = r.incidents.find((x) => x.id === id);
+  if (!inc) return null;
+  const faltam = TACTICS.filter((t) => !inc.tactics.includes(t.id));
+  return {
+    ref: inc.id, rotulo: 'Anexo · incidente',
+    corpo: h('div', {},
+      h('div', {}, classif(inc.severity), ' ', h('span', { class: 'classif-txt' }, sevNome(inc.severity))),
+      h('h3', { class: 'anexo-tit' }, inc.ip),
+      h('p', { class: 'anexo-sub' }, `${fmtHora(inc.first)} → ${fmtHora(inc.last)}`),
+      h('p', { class: 'anexo-txt' },
+        `A cadeia reúne ${inc.steps.length} ${plural(inc.steps.length, 'alerta', 'alertas')} do mesmo endereço, cobrindo `,
+        `${inc.tactics.length} de ${TACTICS.length} táticas do recorte usado.`),
+      secaoAnexo('Táticas cobertas', h('dl', { class: 'anexo-dl' },
+        inc.tactics.flatMap((t) => [h('dt', {}, t), h('dd', {}, tatica(t))]))),
+      faltam.length ? secaoAnexo('Táticas não observadas', h('p', { class: 'anexo-sub' }, faltam.map((t) => t.pt).join(' · '))) : null,
+      secaoAnexo('Passos', h('ol', { class: 'passos' }, inc.steps.map((a) => h('li', {},
+        h('time', {}, fmtHM(a.first)),
+        citAlerta(r, a),
+        h('span', { class: `p-tit sev-${a.severity}` }, a.rule.title)))))),
+  };
+}
+
+function anexoOrigem(r, ip) {
+  const o = r.topIps.find((x) => x.ip === ip);
+  const daOrigem = r.alerts.filter((a) => a.ip === ip);
+  const inc = r.incidents.find((i) => i.ip === ip);
+  const sev = o ? (o.score >= 60 ? 'critical' : o.score >= 30 ? 'high' : o.score >= 10 ? 'medium' : 'low') : 'low';
+  return {
+    ref: ip, rotulo: 'Anexo · origem',
+    corpo: h('div', {},
+      o ? h('div', {}, classif(sev), ' ', h('span', { class: 'classif-txt' }, `risco ${o.score} de 100`)) : null,
+      h('h3', { class: 'anexo-tit' }, ip),
+      h('p', { class: 'anexo-sub' }, o ? `${fmtN(o.events)} eventos · ${o.alerts} alertas · ${[...o.sources].join(', ')}` : 'sem eventos atribuídos'),
+      inc ? h('p', { class: 'anexo-txt' }, 'Esta origem responde pela cadeia ', citIncidente(inc), '.') : null,
+      daOrigem.length
+        ? secaoAnexo(`Alertas desta origem · ${daOrigem.length}`, h('ol', { class: 'passos' }, daOrigem.map((a) => h('li', {},
+          h('time', {}, fmtHM(a.first)),
+          citAlerta(r, a),
+          h('span', { class: `p-tit sev-${a.severity}` }, a.rule.title)))))
+        : h('p', { class: 'anexo-txt' }, 'Nenhum alerta foi atribuído a esta origem.')),
+  };
+}
+
+// ------------------------------------------------------------- export / fechar
+function exportarJson() {
   const r = state.result;
   if (!r) return;
   const iso = (ts) => new Date(ts).toISOString();
-  const alert = (a) => ({
-    id: a.id, regra: a.rule.id, titulo: a.rule.title, severidade: a.severity, mitre: a.rule.mitre,
-    origem: a.subject, ip: a.ip, usuario: a.user, atribuicao: a.attributedVia ?? null,
-    quantidade: a.count, inicio: iso(a.first), fim: iso(a.last), detalhes: a.details,
-    evidencias: a.events.map((e) => e.raw),
+  const alerta = (a, i) => ({
+    ref: refAlerta(i), id: a.id, regra: a.rule.id, titulo: a.rule.title, severidade: a.severity,
+    mitre: a.rule.mitre, origem: a.subject, ip: a.ip, usuario: a.user,
+    atribuicao: a.attributedVia ?? null, quantidade: a.count,
+    inicio: iso(a.first), fim: iso(a.last), detalhes: a.details,
+    evidencias: a.events.map((ev) => {
+      const c = citarLinha(ev);
+      return { arquivo: c?.arquivo ?? null, linha: c?.linha ?? null, texto: ev.raw };
+    }),
   });
-  const report = {
+  const relatorio = {
     gerado_em: new Date().toISOString(),
-    ferramenta: 'Trama 1.0',
-    arquivos: state.files,
-    resumo: { linhas: r.lines, nao_reconhecidas: r.unparsed, eventos: r.stats.events, origens: r.stats.ips, por_severidade: r.stats.bySeverity },
-    incidentes: r.incidents.map((i) => ({ id: i.id, ip: i.ip, severidade: i.severity, taticas: i.tactics.map((t) => ({ id: t, nome: tacticName(t) })), inicio: iso(i.first), fim: iso(i.last), passos: i.steps.map((a) => a.id) })),
-    alertas: r.alerts.map(alert),
+    ferramenta: 'Trama 2.0',
+    arquivos: state.fontes.map((f) => ({ nome: f.nome, linhas: f.linhas })),
+    resumo: {
+      linhas: r.lines, nao_reconhecidas: r.unparsed, eventos: r.stats.events,
+      origens: r.stats.ips, por_severidade: r.stats.bySeverity,
+    },
+    incidentes: r.incidents.map((i) => ({
+      id: i.id, ip: i.ip, severidade: i.severity,
+      taticas: i.tactics.map((t) => ({ id: t, nome: tatica(t) })),
+      inicio: iso(i.first), fim: iso(i.last),
+      passos: i.steps.map((a) => refAlerta(indiceAlerta(r, a))),
+    })),
+    alertas: r.alerts.map(alerta),
   };
-  const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(relatorio, null, 2)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `trama-relatorio-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function reset() {
+function fecharCaso() {
   state.result = null;
-  $('#results').hidden = true;
-  $('#results').replaceChildren();
-  $('#empty').hidden = false;
-  $('#btn-export').disabled = true;
-  $('#btn-reset').disabled = true;
+  state.fontes = [];
+  state.anexo = null;
+  state.secao = 'sintese';
+  fecharAnexo();
+  $('#indice').replaceChildren();
+  $('#custodia').hidden = true;
+  $('#folha-n').textContent = '§0';
+  $('#folha-tit').textContent = 'Entrada do material';
+  $('#folha-dica').textContent = '';
+  $('#topo-ref').textContent = 'sem caso aberto';
+  $('#corpo').replaceChildren(VAZIO.cloneNode(true));
+  ligarVazio();
+  $('#bt-export').disabled = true;
+  $('#bt-limpar').disabled = true;
   $('#file-input').value = '';
-  setStatus('pronto', 'motor carregado');
+  campo?.material(null);
+  setEstado('pronto', 'motor carregado');
 }
 
-// ------------------------------------------------------------------ tema
+// ------------------------------------------------------------------- tema
 const ICONES = {
   // no escuro mostra o sol (vai para o claro); no claro, a lua
-  dark: [['circle', { cx: 12, cy: 12, r: 4 }], ['path', { d: 'M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4' }]],
-  light: [['path', { d: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z' }]],
+  dark: ['M12 7.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6Z', 'M12 2.4v2M12 19.6v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.4 12h2M19.6 12h2M4.6 19.4 6 18M18 6l1.4-1.4'],
+  light: ['M20 14.6A8.2 8.2 0 0 1 9.4 4 8.2 8.2 0 1 0 20 14.6Z'],
 };
 
 function pintarBotaoTema() {
   const tema = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-  const svg = s('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'aria-hidden': 'true' });
-  ICONES[tema].forEach(([tag, attrs]) => svg.append(s(tag, attrs)));
-  $('#btn-tema').replaceChildren(svg);
+  $('#bt-tema').replaceChildren(ico(ICONES[tema]));
 }
 
 function trocarTema() {
   const novo = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-  const aplicar = () => {
-    document.documentElement.dataset.theme = novo;
-    try { localStorage.setItem('trama-tema', novo); } catch { /* modo privado: só não lembra */ }
-    pintarBotaoTema();
-    campo?.tema();
-  };
-  // View Transitions: a tela antiga se dissolve na nova, quando o navegador suporta
-  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(aplicar);
-  else aplicar();
+  document.documentElement.dataset.theme = novo;
+  try { localStorage.setItem('trama-tema', novo); } catch { /* modo privado: só não lembra */ }
+  pintarBotaoTema();
+  campo?.tema();
 }
 
 // ------------------------------------------------------------------ início
+let VAZIO = null;
+
+function ligarVazio() {
+  const escolher = document.querySelector('#bt-escolher');
+  const amostra2 = document.querySelector('#bt-amostra-2');
+  escolher?.addEventListener('click', () => $('#file-input').click());
+  amostra2?.addEventListener('click', carregarAmostra);
+}
+
 function init() {
-  $('#rule-list').replaceChildren(...RULES.map((r) => h('li', {},
-    h('strong', {}, r.title),
-    sevTag(r.severity),
-    h('p', {}, r.description),
-    h('span', { class: 'ids' }, r.mitre.join(' · ')))));
-  $('#rules-count').textContent = `${RULES.length} regras · ${Object.keys(TECHNIQUES).length} técnicas`;
+  VAZIO = $('#vazio').cloneNode(true);
+  ligarVazio();
 
   campo = criarCampo($('#campo'));
   pintarBotaoTema();
-  $('#btn-tema').addEventListener('click', trocarTema);
+  $('#bt-tema').addEventListener('click', trocarTema);
 
-  $('#file-input').addEventListener('change', (e) => readFiles(e.target.files));
-  $('#btn-pick').addEventListener('click', () => $('#file-input').click());
-  $('#btn-sample').addEventListener('click', loadSample);
-  $('#btn-sample-2').addEventListener('click', loadSample);
-  $('#btn-export').addEventListener('click', exportJson);
-  $('#btn-reset').addEventListener('click', reset);
+  $('#file-input').addEventListener('change', (e) => lerArquivos(e.target.files));
+  $('#bt-amostra').addEventListener('click', carregarAmostra);
+  $('#bt-export').addEventListener('click', exportarJson);
+  $('#bt-limpar').addEventListener('click', fecharCaso);
+  $('#bt-fechar-anexo').addEventListener('click', fecharAnexo);
 
-  let depth = 0;
-  window.addEventListener('dragenter', (e) => { e.preventDefault(); if (++depth === 1) document.body.classList.add('is-dragging'); });
-  window.addEventListener('dragleave', () => { if (--depth === 0) document.body.classList.remove('is-dragging'); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.anexo) { fecharAnexo(); return; }
+    // §1…§6 por número, quando não estiver digitando
+    if (/^[1-6]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey
+      && !(e.target instanceof HTMLInputElement) && state.result) {
+      irPara(SECOES[Number(e.key) - 1].id);
+    }
+  });
+
+  let prof = 0;
+  window.addEventListener('dragenter', (e) => { e.preventDefault(); if (++prof === 1) document.body.classList.add('arrastando'); });
+  window.addEventListener('dragleave', () => { if (--prof === 0) document.body.classList.remove('arrastando'); });
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     e.preventDefault();
-    depth = 0;
-    document.body.classList.remove('is-dragging');
-    readFiles(e.dataTransfer.files);
+    prof = 0;
+    document.body.classList.remove('arrastando');
+    lerArquivos(e.dataTransfer.files);
   });
 
   const comAmostra = new URLSearchParams(location.search).has('amostra');
-  const aoEntrar = () => { if (comAmostra && !state.result) loadSample(); };
-  $('#btn-sair').addEventListener('click', () => {
+  const aoEntrar = () => { if (comAmostra && !state.result) carregarAmostra(); };
+  $('#bt-sair').addEventListener('click', () => {
     sair();
-    reset();
-    abrirLogin({ tela: $('#login'), campo, aoEntrar });
+    fecharCaso();
+    abrirEntrada({ tela: $('#entrada'), campo, aoEntrar });
   });
-  if (logado()) aoEntrar();
-  else abrirLogin({ tela: $('#login'), campo, aoEntrar });
+  if (logado()) { document.body.classList.remove('trancado'); aoEntrar(); }
+  else abrirEntrada({ tela: $('#entrada'), campo, aoEntrar });
 }
 
 init();
