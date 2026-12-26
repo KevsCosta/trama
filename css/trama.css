@@ -97,7 +97,7 @@ html {
 ::selection { background: var(--oxido); color: var(--papel); }
 ::-webkit-scrollbar { width: 11px; height: 11px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--fio-forte); border: 3px solid var(--papel); border-radius: 0; }
+::-webkit-scrollbar-thumb { background: var(--fio-forte); border: 3px solid transparent; background-clip: padding-box; border-radius: 0; }
 ::-webkit-scrollbar-thumb:hover { background: var(--tinta-3); }
 * { scrollbar-width: thin; scrollbar-color: var(--fio-forte) transparent; }
 :focus-visible { outline: 2px solid var(--oxido); outline-offset: 1px; }
@@ -118,13 +118,12 @@ body {
 .skip:focus { left: 12px; top: 12px; background: var(--folha); border: 1px solid var(--oxido); padding: 8px 12px; }
 
 /* material bruto sob o relatório: só aparece nas margens */
-#campo { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; opacity: .5; transition: opacity 1s linear; }
-body.ocupado #campo { opacity: 1; }
+#campo { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; opacity: 1; }
 
 /* ------------------------------------------------------- tipos recorrentes */
 /* rótulo: Public Sans tracejado em caixa alta. Mono aqui seria fantasia. */
 .rotulo {
-  font: 600 10.5px/1 var(--sans);
+  font: 600 11px/1 var(--sans);
   letter-spacing: .1em;
   text-transform: uppercase;
   color: var(--tinta-3);
@@ -135,11 +134,11 @@ body.ocupado #campo { opacity: 1; }
 /* classificação de severidade: célula regrada com código impresso, nunca borda */
 .classif {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 2.4ch; height: 17px; padding: 0 5px;
-  font: 600 10px/1 var(--sans); letter-spacing: .08em;
+  min-width: 2.4ch; height: 18px; padding: 0 5px;
+  font: 600 11px/1 var(--sans); letter-spacing: .08em;
   color: var(--papel); background: var(--sev, var(--tinta-3));
 }
-.classif-txt { color: var(--sev, var(--tinta-2)); font: 600 10.5px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; }
+.classif-txt { color: var(--sev, var(--tinta-2)); font: 600 11px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; }
 .sev-critical { --sev: var(--critical); }
 .sev-high { --sev: var(--high); }
 .sev-medium { --sev: var(--medium); }
@@ -158,7 +157,7 @@ body.ocupado #campo { opacity: 1; }
 /* carimbo: a única peça rotacionada do documento */
 .carimbo {
   display: inline-block; padding: 3px 9px;
-  font: 600 10.5px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase;
+  font: 600 11px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase;
   color: var(--oxido); border: 1.5px solid var(--oxido);
   transform: rotate(-2.2deg);
 }
@@ -168,7 +167,7 @@ body.ocupado #campo { opacity: 1; }
   position: relative; z-index: 3;
   display: flex; align-items: center; gap: 14px;
   height: 46px; padding: 0 14px 0 16px;
-  background: var(--papel);
+  background: color-mix(in srgb, var(--papel) 86%, transparent);
   border-bottom: 1px solid var(--fio-forte);
 }
 .marca-bloco { display: flex; align-items: center; gap: 9px; }
@@ -183,12 +182,12 @@ body.ocupado #campo { opacity: 1; }
 /* estado: linha de registro, não pílula */
 .estado {
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 0 10px; height: 25px;
-  font: 400 11px/1 var(--mono); color: var(--tinta-2); letter-spacing: .03em;
+  padding: 5px 10px; min-height: 26px;
+  font: 400 11px/1.2 var(--mono); color: var(--tinta-2); letter-spacing: .03em;
   border: 1px solid var(--fio); background: var(--folha);
-  max-width: 44ch; overflow: hidden; white-space: nowrap;
+  min-width: 0; overflow: hidden; white-space: nowrap;
 }
-.estado b { font-weight: 600; color: var(--tinta); letter-spacing: .1em; text-transform: uppercase; font-family: var(--sans); font-size: 10px; }
+.estado b { font-weight: 600; color: var(--tinta); letter-spacing: .1em; text-transform: uppercase; font-family: var(--sans); font-size: 11px; }
 .estado .txt { overflow: hidden; text-overflow: ellipsis; }
 .marca-estado { width: 6px; height: 6px; flex: none; background: var(--tinta-3); }
 .estado.ocupado .marca-estado { background: var(--medium); }
@@ -233,14 +232,15 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 /* ------------------------------------------------------- coluna: sumário */
 .sumario {
   display: flex; flex-direction: column; min-height: 0;
-  background: var(--papel);
+  background: color-mix(in srgb, var(--papel) 88%, transparent);
   border-right: 1px solid var(--fio-forte);
 }
-.sumario-topo { padding: 15px 16px 11px; border-bottom: 1px solid var(--fio); }
+.sumario-topo { padding: 15px 16px 11px; border-bottom: 1px solid var(--fio); background: var(--papel); }
 .sumario-acoes { display: grid; gap: 6px; margin-top: 10px; }
 .sumario-acoes .bt { width: 100%; }
 
 .indice { list-style: none; padding: 9px 0; flex: 1; overflow-y: auto; }
+.indice li { background: var(--papel); }
 .indice li { display: block; }
 .indice button {
   display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: baseline; gap: 9px;
@@ -257,27 +257,30 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 .indice .ix-perigo .ix-c { color: var(--critical); font-weight: 600; }
 
 /* cadeia de custódia: o rodapé que diz de onde o material veio */
-.custodia { border-top: 1px solid var(--fio); padding: 12px 16px 14px; }
+.custodia { border-top: 1px solid var(--fio); padding: 12px 16px 14px; background: var(--papel); }
 .custodia dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin-top: 9px; }
-.custodia dt { font: 600 10px/1.5 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--tinta-3); }
+.custodia dt { font: 600 11px/1.5 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--tinta-3); }
 .custodia dd { font: 400 11.5px/1.5 var(--mono); color: var(--tinta-2); overflow-wrap: anywhere; }
 
 /* --------------------------------------------------------- coluna: folha */
+/* o material domina enquanto não há relatório; a folha fecha quando o caso abre */
+body.sem-caso .folha, body.sem-caso .folha-topo { background: color-mix(in srgb, var(--papel) 52%, transparent); }
+body.sem-caso .sumario { background: color-mix(in srgb, var(--papel) 78%, transparent); }
 .folha {
   min-width: 0; min-height: 0; overflow-y: auto;
-  background: var(--folha);
+  background: color-mix(in srgb, var(--folha) 95%, transparent);
   padding: 0 0 72px;
 }
 .folha-topo {
   position: sticky; top: 0; z-index: 2;
   display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
   padding: 16px 28px 11px;
-  background: var(--folha); border-bottom: 1px solid var(--fio-forte);
+  background: color-mix(in srgb, var(--folha) 95%, transparent); backdrop-filter: blur(5px); border-bottom: 1px solid var(--fio-forte);
 }
 .folha-n { font: 400 12px/1 var(--mono); color: var(--oxido); }
 .folha-tit { font: 600 19px/1.2 var(--sans); letter-spacing: -.01em; }
 .folha-dica { margin-left: auto; font: 400 11.5px/1.4 var(--mono); color: var(--tinta-3); }
-.bloco { padding: 20px 28px 0; }
+.bloco { padding: 20px 28px 0; max-width: 1140px; }
 .bloco + .bloco { margin-top: 24px; }
 .bloco-tit {
   display: flex; align-items: baseline; gap: 9px;
@@ -297,12 +300,14 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 .sintese + .sintese { margin-top: .85em; }
 .sintese strong { font-weight: 600; }
 .sintese .cit { font-size: .82em; }
+/* dentro da prosa a classificação herda a escala do texto: não vira etiqueta */
+.sintese .classif-txt { font: inherit; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .sintese-vazia { color: var(--tinta-2); font-style: italic; }
 
 /* dados do caso: tabela regrada, não faixa de KPI */
 .dados { width: 100%; border-collapse: collapse; max-width: 640px; }
 .dados th {
-  text-align: left; font: 600 10.5px/1.4 var(--sans); letter-spacing: .1em; text-transform: uppercase;
+  text-align: left; font: 600 11px/1.4 var(--sans); letter-spacing: .1em; text-transform: uppercase;
   color: var(--tinta-3); padding: 6px 12px 6px 0; width: 1%; white-space: nowrap;
   vertical-align: baseline; border-bottom: 1px solid var(--fio);
 }
@@ -314,11 +319,29 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 .dados td .ap { color: var(--tinta-3); font-size: 12.5px; }
 .dados tr:last-child th, .dados tr:last-child td { border-bottom: 0; }
 
+/* abertura da §1: a cadeia do ataque desenhada em escala, antes de qualquer texto */
+.cartaz { padding: 22px 28px 6px; max-width: 1140px; }
+.cartaz svg { min-height: 190px; }
+.cartaz svg { width: 100%; height: auto; display: block; }
+.cartaz-rot { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.cartaz-rot .rotulo { color: var(--tinta-2); }
+.cartaz-rot .ap { font: 400 11.5px/1.4 var(--mono); color: var(--tinta-3); margin-left: auto; }
+.cartaz .janela { fill: var(--oxido); opacity: .07; }
+.cartaz .volume { fill: var(--fio-forte); }
+.cartaz .eixo { stroke: var(--fio-forte); stroke-width: 1; }
+.cartaz .chegada { stroke-width: 1.5; }
+.cartaz .chegada.cr { stroke-width: 3; }
+.cartaz .marcaT { font: 600 11px var(--mono); fill: var(--tinta-3); letter-spacing: .04em; }
+.cartaz .refT { font: 600 11px var(--mono); letter-spacing: .02em; }
+body.assentando .cartaz .chegada { animation: desceT .4s var(--suave) both; animation-delay: calc(var(--i, 0) * 28ms + 120ms); transform-origin: top; }
+@keyframes desceT { from { transform: scaleY(0); opacity: 0; } }
+body.assentando .cartaz .volume { animation: sobe .45s var(--suave) both; transform-box: fill-box; transform-origin: bottom; animation-delay: calc(var(--i, 0) * 3ms + 60ms); }
+
 /* figura: a distribuição no tempo, desenhada como figura de relatório */
 .figura { max-width: 860px; }
 .figura svg { width: 100%; height: 118px; display: block; }
 .figura rect.barra { transform-box: fill-box; transform-origin: bottom; }
-.fig-eixo { display: flex; justify-content: space-between; margin-top: 6px; font: 400 10.5px/1 var(--mono); color: var(--tinta-3); }
+.fig-eixo { display: flex; justify-content: space-between; margin-top: 6px; font: 400 11px/1 var(--mono); color: var(--tinta-3); }
 .fig-legenda { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; font: 400 11.5px/1 var(--sans); color: var(--tinta-3); }
 .fig-legenda span { display: inline-flex; align-items: center; gap: 6px; }
 .fig-legenda i { width: 9px; height: 9px; background: var(--sev, var(--fio-forte)); }
@@ -329,7 +352,7 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 .reg thead th {
   position: sticky; top: 0; z-index: 1;
   text-align: left; padding: 7px 10px 7px 0;
-  font: 600 10px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3);
+  font: 600 11px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3);
   background: var(--folha); border-bottom: 1px solid var(--fio-forte); white-space: nowrap;
 }
 .reg td { padding: 0; border-bottom: 1px solid var(--fio); vertical-align: middle; }
@@ -337,7 +360,6 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 .reg tbody tr { cursor: pointer; }
 .reg tbody tr:hover { background: var(--realce); }
 .reg tbody tr[aria-selected='true'] { background: var(--oxido-leve); }
-.reg tbody tr[aria-selected='true'] td:first-child { box-shadow: inset 2px 0 0 var(--oxido); }
 .reg .c-n { font: 600 11.5px/1 var(--mono); color: var(--tinta-3); white-space: nowrap; padding-left: 0; }
 .reg tbody tr[aria-selected='true'] .c-n { color: var(--oxido); }
 .reg .c-cl { width: 1%; }
@@ -392,22 +414,23 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 .cadeia span { height: 4px; background: var(--fio); }
 .cadeia span.hit { background: var(--sev, var(--tinta-3)); }
 .cadeia-nomes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; margin-bottom: 13px; }
-.cadeia-nomes span { font: 400 10px/1.25 var(--sans); color: var(--tinta-3); padding-top: 5px; overflow-wrap: anywhere; }
+.cadeia-nomes span { font: 400 11px/1.25 var(--sans); color: var(--tinta-3); padding-top: 5px; overflow-wrap: anywhere; }
 .cadeia-nomes span.hit { color: var(--tinta-2); font-weight: 600; }
 
 .passos { list-style: none; display: grid; gap: 0; border-top: 1px solid var(--fio); }
 .passos li {
-  display: grid; grid-template-columns: 52px 30px minmax(0, 1fr); gap: 10px; align-items: baseline;
-  padding: 7px 0; border-bottom: 1px solid var(--fio);
+  display: grid; grid-template-columns: 46px 46px minmax(0, 1fr); gap: 2px 10px; align-items: baseline;
+  padding: 6px 0; border-bottom: 1px solid var(--fio);
 }
 .passos li:last-child { border-bottom: 0; }
-.passos time { font: 400 11.5px/1.4 var(--mono); color: var(--tinta-3); }
-.passos .p-tit { font: 600 13px/1.4 var(--sans); color: var(--sev); }
-.passos .p-det { grid-column: 3; font: 400 12px/1.45 var(--sans); color: var(--tinta-2); overflow-wrap: anywhere; }
+.passos time { font: 400 11.5px/1.5 var(--mono); color: var(--tinta-3); }
+.passos .cit { justify-self: start; white-space: nowrap; }
+.passos .p-tit { font: 600 13px/1.5 var(--sans); color: var(--sev); }
+.passos .p-det { grid-column: 3; font: 400 12px/1.5 var(--sans); color: var(--tinta-2); overflow-wrap: anywhere; max-width: 92ch; }
 
 /* --------------------------------------------------------------- matriz */
 .matriz { display: grid; gap: 16px; max-width: 760px; }
-.tatica h3 { font: 600 10.5px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3); padding-bottom: 6px; border-bottom: 1px solid var(--fio); }
+.tatica h3 { font: 600 11px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3); padding-bottom: 6px; border-bottom: 1px solid var(--fio); }
 .tatica h3.hit { color: var(--tinta); }
 .tatica h3 .tn { font-family: var(--mono); font-weight: 400; letter-spacing: 0; color: var(--tinta-3); }
 .tec { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--fio); font-size: 12.5px; color: var(--tinta-3); text-decoration: none; }
@@ -431,14 +454,14 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 /* ------------------------------------------------------- coluna: anexo */
 .anexo {
   display: flex; flex-direction: column; min-height: 0;
-  background: var(--papel); border-left: 1px solid var(--fio-forte);
+  background: color-mix(in srgb, var(--papel) 88%, transparent); border-left: 1px solid var(--fio-forte);
 }
 .anexo-topo {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 10px 11px 16px; border-bottom: 1px solid var(--fio-forte);
 }
 .anexo-n { font: 600 13px/1 var(--mono); color: var(--oxido); }
-.anexo-rot { font: 600 10.5px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3); }
+.anexo-rot { font: 600 11px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3); }
 .anexo-corpo { flex: 1; overflow-y: auto; padding: 16px; }
 .anexo-vazio { padding: 22px 16px; font: 400 13px/1.6 var(--sans); color: var(--tinta-3); max-width: 34ch; }
 .anexo-tit { font: 600 16px/1.3 var(--sans); margin: 8px 0 3px; }
@@ -447,7 +470,7 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 .anexo-sec { margin-top: 18px; }
 .anexo-sec > .rotulo { display: block; padding-bottom: 5px; border-bottom: 1px solid var(--fio); margin-bottom: 8px; }
 .anexo-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
-.anexo-dl dt { font: 600 10px/1.6 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--tinta-3); }
+.anexo-dl dt { font: 600 11px/1.6 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--tinta-3); }
 .anexo-dl dd { font: 400 12px/1.6 var(--mono); color: var(--tinta-2); overflow-wrap: anywhere; }
 .tecs { display: grid; gap: 4px; }
 .tecs a { display: flex; gap: 8px; align-items: baseline; font-size: 12px; text-decoration: none; color: var(--tinta-2); padding: 3px 0; }
@@ -456,20 +479,26 @@ body.sem-anexo .carcaca { grid-template-columns: var(--rail-l) minmax(0, 1fr); }
 
 /* prova citada: gutter com arquivo e linha, texto da máquina intocado */
 .prova { border-top: 1px solid var(--fio); }
-.prova-linha { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--fio); }
-.prova-ref { font: 400 10px/1.5 var(--mono); color: var(--tinta-3); white-space: nowrap; text-align: right; padding-top: 1px; }
-.prova-txt { font: 400 11.5px/1.5 var(--mono); color: var(--tinta-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prova-linha { padding: 7px 0; border-bottom: 1px solid var(--fio); }
+.prova-ref { display: block; font: 600 11px/1.4 var(--mono); color: var(--oxido); letter-spacing: .03em; margin-bottom: 3px; overflow-wrap: anywhere; }
+.prova-txt { display: block; font: 400 11.5px/1.55 var(--mono); color: var(--tinta-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prova-mais { padding: 7px 0; font: 400 11.5px/1.4 var(--sans); color: var(--tinta-3); }
 
 /* ------------------------------------------------------------ entrada */
-.vazio { display: grid; place-items: start; padding: 42px 28px; }
-.vazio-caixa { max-width: 60ch; }
+/* a folha pousa sobre o material bruto: o texto fica legível e o campo continua vivo em volta */
+.vazio { display: grid; place-items: start; padding: 46px 28px 60px; }
+.vazio-caixa {
+  max-width: 64ch; padding: 34px 36px 30px;
+  background: var(--folha); border: 1px solid var(--fio-forte);
+  box-shadow: 10px 12px 0 -4px color-mix(in srgb, var(--tinta) 7%, transparent);
+}
+.vazio-carimbo { margin-bottom: 18px; }
 .vazio h1 { font: 600 30px/1.18 var(--sans); letter-spacing: -.02em; margin-bottom: 14px; }
 .vazio p { font: 400 16px/1.6 var(--serif); color: var(--tinta-2); max-width: 62ch; }
 .vazio p + p { margin-top: .7em; }
 .vazio-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 22px; }
-.vazio-nota { display: flex; align-items: center; gap: 8px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--fio); font: 400 12.5px/1.5 var(--sans); color: var(--tinta-3); }
-.vazio-nota svg { width: 14px; height: 14px; flex: none; }
+.vazio-nota { display: flex; align-items: flex-start; gap: 8px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--fio); font: 400 12.5px/1.5 var(--sans); color: var(--tinta-3); }
+.vazio-nota svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 
 .nenhum { padding: 14px 0; font: 400 13px/1.5 var(--sans); color: var(--tinta-3); }
 
@@ -481,7 +510,8 @@ body.arrastando .soltando { display: grid; }
 /* ------------------------------------------------------------- entrada */
 body.trancado > .topo, body.trancado > .carcaca { display: none; }
 /* a capa fica sobre o material bruto: o canvas aparece por tras dela */
-.entrada { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 24px; overflow-y: auto; background: color-mix(in srgb, var(--papel) 86%, transparent); }
+.entrada { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 24px; overflow-y: auto; background: color-mix(in srgb, var(--papel) 58%, transparent); }
+.capa { backdrop-filter: blur(10px); }
 .capa {
   width: min(430px, 100%); padding: 0;
   background: var(--folha); border: 1px solid var(--fio-forte);
@@ -490,11 +520,11 @@ body.trancado > .topo, body.trancado > .carcaca { display: none; }
 .capa-marca { display: inline-flex; align-items: center; gap: 12px; }
 .capa-marca .marca { width: 38px; height: 38px; }
 .capa-nome { font: 700 25px/1 var(--sans); letter-spacing: .22em; text-transform: uppercase; margin-right: -.22em; }
-.capa-sub { margin-top: 12px; font: 400 11px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--tinta-3); }
+.capa-sub { margin-top: 12px; font: 400 13px/1.4 var(--sans); letter-spacing: .04em; color: var(--tinta-2); }
 .capa-carimbo { margin-top: 16px; }
 .capa-corpo { padding: 22px 28px 24px; }
 .campo-rot { display: grid; gap: 5px; margin-bottom: 12px; }
-.campo-rot > span { font: 600 10.5px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3); }
+.campo-rot > span { font: 600 11px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--tinta-3); }
 .campo-rot input {
   height: 34px; padding: 0 11px; font: 400 14px/1 var(--mono); color: var(--tinta);
   background: var(--sulco); border: 1px solid var(--fio-forte);
@@ -558,6 +588,10 @@ body.assentando .cadeia span.hit { animation: estende .28s var(--suave) both; an
   .reg .c-h { display: none; }
   .busca { margin-left: 0; flex: 1 1 100%; }
   .topo-ref { display: none; }
+  .topo { height: auto; padding: 8px 10px; flex-wrap: wrap; gap: 8px; }
+  .estado .txt { display: none; }
+  .topo-dir { gap: 6px; }
+  .bt { white-space: nowrap; }
   .inc-id { font-size: 21px; }
 }
 @media (prefers-reduced-motion: reduce) {
