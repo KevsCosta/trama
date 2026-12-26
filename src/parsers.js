@@ -1,5 +1,5 @@
 // Parsers de log. Cada linha vira um evento normalizado:
-// { ts, source: 'auth' | 'web', ip, user, action, ..., raw, line }
+// { ts, source: 'auth' | 'web', ip, user, action, ..., raw, line, lineNo }
 
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const DAY = 86_400_000;
@@ -121,14 +121,18 @@ export function parseWebLine(line) {
 export function parseLog(text, opts = {}) {
   const events = [];
   let lines = 0;
+  let physical = 0;
   let unparsed = 0;
   for (const rawLine of text.split(/\r?\n/)) {
+    physical++;
     const line = rawLine.trimEnd();
     if (!line) continue;
     lines++;
     const ev = parseWebLine(line) ?? parseAuthLine(line, opts);
     if (ev) {
       ev.line = lines;
+      // linha física no material carregado: é o que a interface cita como prova
+      ev.lineNo = physical;
       events.push(ev);
     } else {
       unparsed++;
