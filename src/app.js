@@ -153,13 +153,23 @@ function rodar(textos, nomes) {
     const ms = r.stats.ms < 1 ? '<1' : r.stats.ms.toFixed(0);
     setEstado('caso aberto', `${fmtN(r.stats.events)} eventos · ${r.alerts.length} alertas · ${ms} ms`, 'vivo');
     $('#topo-ref').textContent = `${nomes.length} ${plural(nomes.length, 'arquivo', 'arquivos')} · ${fmtN(r.lines)} linhas · ${fmtData(r.stats.first)}`;
+    document.body.classList.remove('sem-caso');
     $('#bt-export').disabled = false;
     $('#bt-limpar').disabled = false;
-    campo?.material(texto);
+    const marcas = new Map();
+    for (const a of r.alerts) {
+      for (const ev of a.events) {
+        if (!ev.lineNo) continue;
+        const atual = marcas.get(ev.lineNo);
+        if (!atual || SEVERITIES.indexOf(a.severity) < SEVERITIES.indexOf(atual)) marcas.set(ev.lineNo, a.severity);
+      }
+    }
+    campo?.material(texto, marcas);
+    campo?.pulso();
     piscar(document.querySelector('.brand-mark'));
     pintarIndice();
     pintarCustodia();
-    irPara('sintese');
+    irPara('sintese', r.incidents.length ? { anexo: { tipo: 'incidente', chave: r.incidents[0].id } } : undefined);
   }, 30);
 }
 
@@ -294,6 +304,85 @@ function sintese(r) {
     'A Trama analisa o arquivo entregue e nada além dele: não coleta em tempo real, não enriquece endereço e não vê o que ficou abaixo dos limiares das regras, listados em §6.'));
 
   return h('div', {}, ...p);
+}
+
+/**
+ * Cartaz da §1: todas as chegadas de alerta sobre uma única régua de tempo,
+ * com o volume de eventos por baixo e a janela do incidente principal marcada.
+ * É a mesma ideia de uma carta de investigação: gravadores distintos, um relógio só.
+ */
+function cartazCadeia(r) {
+  const st = r.stats;
+  const W = 1200, H = 260;
+  const yTopo = 34, yBase = 196, yEixo = 216;
+  const span = Math.max(1, st.last - st.first);
+  const x = (ts) => ((ts - st.first) / span) * W;
+  const svg = s('svg', {
+    viewBox: `0 0 ${W} ${H}`, role: 'img',
+    'aria-label': `Linha do tempo do caso: ${r.alerts.length} alertas entre ${fmtHM(st.first)} e ${fmtHM(st.last)}.`,
+  });
+
+  // janela do incidente principal
+  const lead = r.incidents[0];
+  if (lead) {
+    const x0 = x(lead.first), x1 = Math.max(x(lead.last), x0 + 2);
+    svg.append(s('rect', { class: 'janela', x: x0, y: yTopo - 12, width: x1 - x0, height: yBase - yTopo + 12 }));
+  }
+
+  // volume de eventos: o corpo da figura
+  const { buckets } = r.timeline;
+  const max = Math.max(...buckets.map((b) => b.events), 1);
+  const bw = W / buckets.length;
+  buckets.forEach((b, i) => {
+    if (!b.events) return;
+    const alt = Math.max((b.events / max) * (yBase - yTopo - 6), 1.5);
+    svg.append(s('rect', { class: 'volume', x: i * bw + bw * 0.12, y: yBase - alt, width: Math.max(bw * 0.76, 0.8), height: alt, style: `--i:${i}` }));
+  });
+
+  svg.append(s('line', { class: 'eixo', x1: 0, y1: yBase, x2: W, y2: yBase }));
+
+  // chegadas: uma régua vertical por alerta, na cor da classificação
+  const ordem = [...r.alerts].sort((a, b) => a.first - b.first);
+  ordem.forEach((a, i) => {
+    const px = x(a.first);
+    const g = s('g');
+    g.append(s('title', {}, `${fmtHM(a.first)} · ${a.rule.title} · ${sevNome(a.severity)}`));
+    g.append(s('line', {
+      class: `chegada${a.severity === 'critical' ? ' cr' : ''}`, x1: px, y1: yTopo, x2: px, y2: yBase,
+      stroke: `var(--${a.severity})`, style: `--i:${i}`,
+    }));
+    svg.append(g);
+  });
+
+  // só o crítico ganha etiqueta: é o que decide a próxima ação
+  const criticos = ordem.filter((a) => a.severity === 'critical');
+  const ocupado = [];  // evita etiquetas sobrepostas: desce de faixa quando colide
+  criticos.forEach((a) => {
+    const px = Math.min(Math.max(x(a.first), 18), W - 18);
+    let faixa = 0;
+    while (ocupado.some((o) => o.faixa === faixa && Math.abs(o.px - px) < 34)) faixa++;
+    ocupado.push({ px, faixa });
+    svg.append(s('text', {
+      class: 'refT', x: px, y: 12 + faixa * 12, 'text-anchor': 'middle', fill: 'var(--critical)',
+    }, refAlerta(indiceAlerta(r, a))));
+  });
+
+  // régua de tempo
+  const marcas = 8;
+  for (let i = 0; i <= marcas; i++) {
+    const px = (i / marcas) * W;
+    const ts = st.first + (i / marcas) * span;
+    svg.append(s('line', { class: 'eixo', x1: px, y1: yBase, x2: px, y2: yBase + 5 }));
+    svg.append(s('text', {
+      class: 'marcaT', x: Math.min(Math.max(px, 18), W - 18), y: yEixo, 'text-anchor': i === 0 ? 'start' : i === marcas ? 'end' : 'middle',
+    }, fmtHM(ts)));
+  }
+
+  return h('div', { class: 'cartaz' },
+    h('div', { class: 'cartaz-rot' },
+      h('span', { class: 'rotulo' }, lead ? `Figura 1 · a cadeia de ${lead.ip}` : 'Figura 1 · chegadas no tempo'),
+      h('span', { class: 'ap' }, `${r.alerts.length} chegadas · faixa marcada = janela de ${lead ? lead.id : 'nenhum incidente'}`)),
+    svg);
 }
 
 function dadosDoCaso(r) {
@@ -435,9 +524,11 @@ function sincronizar() {
   const ocultos = r.alerts.length - vistos.length;
   const cont = document.querySelector('#contagem');
   if (cont) {
-    cont.replaceChildren(
+    cont.replaceChildren(...[
       `${fmtN(r.alerts.length)} ${plural(r.alerts.length, 'alerta', 'alertas')} no caso`,
-      ocultos ? [' · ', h('s', {}, `${fmtN(ocultos)} ${plural(ocultos, 'oculto', 'ocultos')} pelo filtro`)] : null);
+      ocultos ? ' · ' : null,
+      ocultos ? h('s', {}, `${fmtN(ocultos)} ${plural(ocultos, 'oculto', 'ocultos')} pelo filtro`) : null,
+    ].filter(Boolean));
   }
   document.querySelectorAll('.fchip[data-f]').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.f === state.filtro)));
   const busca = document.querySelector('#busca');
@@ -503,6 +594,7 @@ function regras() {
 
 const SECAO = {
   sintese: (r) => h('div', {},
+    cartazCadeia(r),
     h('div', { class: 'bloco' }, h('h3', { class: 'bloco-tit' }, h('span', { class: 'bn' }, '1.1'), 'Conclusão'), sintese(r)),
     h('div', { class: 'bloco' }, h('h3', { class: 'bloco-tit' }, h('span', { class: 'bn' }, '1.2'), 'Dados do caso'), dadosDoCaso(r)),
     h('div', { class: 'bloco' }, h('h3', { class: 'bloco-tit' }, h('span', { class: 'bn' }, '1.3'), 'Figura 1 · Distribuição no tempo'), figuraTempo(r))),
@@ -568,7 +660,7 @@ function provaDe(a) {
   const linhas = a.evidence.map((ev) => {
     const c = citarLinha(ev);
     return h('div', { class: 'prova-linha' },
-      h('span', { class: 'prova-ref' }, c ? `${c.arquivo}:${c.linha}` : '—'),
+      h('span', { class: 'prova-ref' }, c ? `${c.arquivo} · linha ${c.linha}` : 'linha não localizada'),
       h('span', { class: 'prova-txt' }, ev.raw));
   });
   const resto = a.events.length - a.evidence.length;
@@ -687,6 +779,7 @@ function exportarJson() {
 }
 
 function fecharCaso() {
+  document.body.classList.add('sem-caso');
   state.result = null;
   state.fontes = [];
   state.anexo = null;
@@ -738,6 +831,7 @@ function ligarVazio() {
 }
 
 function init() {
+  document.body.classList.add('sem-caso');
   VAZIO = $('#vazio').cloneNode(true);
   ligarVazio();
 
