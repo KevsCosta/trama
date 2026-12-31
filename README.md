@@ -125,6 +125,8 @@ tools/           gerador das amostras
 - [ ] Web Worker para arquivos com milhões de linhas
 - [ ] Enriquecimento de IP (ASN e país) opcional, com consentimento
 
+> Todo incidente começa com uma linha de log que alguém decidiu ler. Continua lendo.
+
 ---
 
 <sub>MITRE ATT&CK® é marca registrada da The MITRE Corporation. Fontes IBM Plex Sans e IBM Plex Mono sob a SIL Open Font License.</sub>
